@@ -1,0 +1,18 @@
+{
+  "ip": "192.168.1.100",
+  "serial": "YOUR_PRINTER_SERIAL",
+  "access_code": "YOUR_LAN_ACCESS_CODE",
+  "mqtt_port": 8883,
+  "http_port": 7788,
+  "pushall_seconds": 60,
+  "beacon": {
+    "enabled": false,
+    "python": "",
+    "script": "beacon.py",
+    "start_spin": 10,
+    "finish_cycles": 3,
+    "finish_spin": 5,
+    "finish_flash": 5,
+    "fail_flash": 30
+  }
+}

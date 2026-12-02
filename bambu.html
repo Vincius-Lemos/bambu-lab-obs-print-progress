@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Bambu Lab &mdash; progresso</title>
+<style>
+  html,body{margin:0;padding:0;background:transparent;overflow:hidden;
+    font-family:"Segoe UI",system-ui,Arial,sans-serif;color:#fff}
+  body.preview{background:#15181d}
+  #card{position:fixed;left:0;top:0;display:inline-flex;flex-direction:column;gap:10px;
+    box-sizing:border-box;padding:18px 22px;border-radius:14px;
+    background:rgba(20,23,28,.82);min-width:520px}
+  body.nobg #card{background:transparent;padding:0}
+  .top{display:flex;align-items:baseline;gap:12px}
+  #file{font-weight:600;font-size:22px;color:#9fd89f;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;max-width:460px}
+  #pct{font-weight:800;font-size:22px;color:#0e7a0d;margin-left:auto}
+  #left{font-variant-numeric:tabular-nums;font-weight:800;font-size:64px;line-height:1;
+    letter-spacing:-1px}
+  .meta{display:flex;align-items:center;gap:16px;font-size:15px;color:#b9c2d0;flex-wrap:wrap}
+  .meta b{color:#e8edf5;font-weight:600}
+  #track{height:10px;border-radius:5px;background:rgba(255,255,255,.14);overflow:hidden}
+  #fill{height:100%;width:0%;background:#0e7a0d;border-radius:5px;transition:width .6s ease}
+  #stage{font-size:15px;color:#ffd24a;min-height:1.1em}
+  #dot{width:9px;height:9px;border-radius:50%;background:#ef4444;flex:0 0 auto}
+  #dot.on{background:#0e7a0d}
+  .off #left,.off #pct{color:#8a94a4}
+  #err{font-size:13px;color:#ff8a8a;max-width:520px}
+  .hide{display:none !important}
+</style>
+</head>
+<body>
+<div id="card">
+  <div class="top">
+    <span id="dot"></span>
+    <span id="file">Aguardando a impressora…</span>
+    <span id="pct">0%</span>
+  </div>
+  <div id="left">--:--</div>
+  <div id="track"><div id="fill"></div></div>
+  <div class="meta">
+    <span id="stateLbl"></span>
+    <span id="layers"></span>
+    <span id="eta"></span>
+    <span id="temps"></span>
+  </div>
+  <div id="stage"></div>
+  <div id="err"></div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var qs = new URLSearchParams(location.search);
+function opt(k, d){ return qs.has(k) ? qs.get(k) : d; }
+
+var E = function(id){ return document.getElementById(id); };
+var card = E('card');
+
+/* ---- aparência via URL: ?scale=1.2&accent=%234ade80&bg=0&x=40&y=40&layout=compact ---- */
+var scale  = parseFloat(opt('scale', 1)) || 1;
+var accent = opt('accent', '#0e7a0d');   // Xbox Green
+var layout = opt('layout', 'full');          // full | compact | time
+if (opt('bg','1') === '0') document.body.classList.add('nobg');
+card.style.transformOrigin = 'top left';
+card.style.transform = 'scale(' + scale + ')';
+card.style.left = (parseFloat(opt('x', 0)) || 0) + 'px';
+card.style.top  = (parseFloat(opt('y', 0)) || 0) + 'px';
+E('fill').style.background = accent;
+E('pct').style.color = accent;
+E('left').style.fontSize = (parseFloat(opt('size', 64)) || 64) + 'px';
+if (opt('minw','')) card.style.minWidth = parseFloat(opt('minw')) + 'px';
+if (layout === 'time'){
+  ['track','stage','err'].forEach(function(i){ E(i).classList.add('hide'); });
+  document.querySelector('.meta').classList.add('hide');
+  E('file').classList.add('hide');
+}
+if (layout === 'compact'){
+  E('stage').classList.add('hide');
+  E('temps').classList.add('hide');
+}
+if (!window.obsstudio) document.body.classList.add('preview');
+
+/* ---- dados ---- */
+var S = null, lastFetch = 0;
+var countdown = null;   // {min, endsAt} — alvo fixo, em segundos de epoch
+
+/* A impressora informa só minutos inteiros e manda relatorio a cada poucos
+   segundos. Se a cada relatorio o contador voltasse a min*60, ele ficava
+   pulando pra tras (…60 → 59 → 58 → 60). Entao o alvo so e recalculado
+   quando o minuto muda de verdade. */
+function syncCountdown(j){
+  var min = j.remaining_min || 0;
+  if (!(j.printing && j.state === 'RUNNING') || min <= 0){ countdown = null; return; }
+  var now = Date.now()/1000;
+  if (!countdown || countdown.min !== min){
+    var endsAt = now + min*60;
+    // nunca deixa o tempo restante crescer por causa do arredondamento
+    if (countdown && endsAt > countdown.endsAt && endsAt - countdown.endsAt < 90)
+      endsAt = countdown.endsAt;
+    countdown = { min: min, endsAt: endsAt };
+  }
+}
+
+function fetchStatus(){
+  fetch('/status', {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      S = j; lastFetch = Date.now();
+      syncCountdown(j);
+      E('err').textContent = (!j.connected && j.error) ? j.error : '';
+    })
+    .catch(function(e){
+      E('err').textContent = 'Ponte offline — rode bambu_bridge.py (' + e.message + ')';
+      if (S) S.connected = false;
+    });
+}
+setInterval(fetchStatus, 2000);
+fetchStatus();
+
+function p2(n){ return String(n).padStart(2,'0'); }
+function fmt(sec){
+  sec = Math.max(0, Math.round(sec));
+  var h = Math.floor(sec/3600), m = Math.floor(sec/60)%60, s = sec%60;
+  return h > 0 ? (h + ':' + p2(m) + ':' + p2(s)) : (p2(m) + ':' + p2(s));
+}
+
+function render(){
+  if (!S) return;
+  var online = !!S.connected;
+  document.body.classList.toggle('off', !online);
+  E('dot').classList.toggle('on', online);
+
+  // conta regressiva suave entre os relatórios da impressora
+  var base = (S.remaining_min || 0) * 60;
+  var left = countdown ? Math.max(0, countdown.endsAt - Date.now()/1000) : base;
+
+  E('file').textContent  = S.file || (online ? 'Nenhuma impressão em andamento' : 'Sem conexão com a impressora');
+  E('pct').textContent   = (S.percent || 0) + '%';
+  E('fill').style.width  = Math.max(0, Math.min(100, S.percent || 0)) + '%';
+  E('left').textContent  = base > 0 ? fmt(left) : (S.state === 'FINISH' ? 'Concluída' : '--:--');
+  // no fim o estado já aparece em letras grandes — não repetir embaixo
+  var bigText = E('left').textContent;
+  E('stateLbl').innerHTML = (S.state_label && S.state_label !== bigText)
+    ? ('<b>' + S.state_label + '</b>') : '';
+  E('layers').textContent = S.layers_total ? ('Camada ' + (S.layer||0) + '/' + S.layers_total) : '';
+
+  if (left > 0 && S.state === 'RUNNING'){
+    var end = new Date(Date.now() + left*1000);
+    E('eta').textContent = 'Termina às ' + p2(end.getHours()) + ':' + p2(end.getMinutes());
+  } else { E('eta').textContent = ''; }
+
+  // temperatura só interessa enquanto está aquecendo/imprimindo
+  var heating = S.nozzle_target > 0 || S.bed_target > 0;
+  E('temps').textContent = heating
+    ? ('Bico ' + S.nozzle + '°/' + S.nozzle_target + '°  ·  Mesa ' + S.bed + '°/' + S.bed_target + '°')
+    : '';
+
+  // a etapa só interessa quando diz algo além do estado ("Trocando filamento" etc.)
+  var stg = S.stage || '';
+  E('stage').textContent = (stg && stg !== S.state_label) ? stg : '';
+
+  // cor do estado: pausada em amarelo, falha em vermelho, resto neutro
+  var c = '#e8edf5';
+  if (S.state === 'PAUSE') c = '#ffd24a';
+  else if (S.state === 'FAILED') c = '#ff6b6b';
+  else if (S.state === 'FINISH') c = accent;
+  E('stateLbl').style.color = c;
+}
+setInterval(render, 250);
+})();
+</script>
+</body>
+</html>
